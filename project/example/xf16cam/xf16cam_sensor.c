@@ -506,17 +506,9 @@ static GPIO_PinState g_found_rail_state = GPIO_PIN_HIGH;
 __xip_text
 HAL_Status xf16cam_sensor_init(SENSOR_ConfigParam *cfg)
 {
-	static const GPIO_PinState rail_states[] = { GPIO_PIN_HIGH, GPIO_PIN_LOW };
 	static const GPIO_PinState control_states[] = { GPIO_PIN_HIGH, GPIO_PIN_LOW };
-	GPIO_InitParam rail_out = {
-		.mode = GPIOx_Pn_F1_OUTPUT,
-		.driving = GPIO_DRIVING_LEVEL_1,
-		.pull = GPIO_PULL_NONE,
-	};
 	I2C_ID bus;
 	uint8_t chip_id = 0;
-	unsigned int rstate;
-	unsigned int ridx;
 	unsigned int phase;
 	unsigned int index;
 
@@ -527,70 +519,27 @@ HAL_Status xf16cam_sensor_init(SENSOR_ConfigParam *cfg)
 	g_output_width = 0;
 	g_output_height = 0;
 
-	if (g_found_rail_idx >= 0) {
-		const XF16CamRailCandidate *rc = &g_rail_candidates[g_found_rail_idx];
-		HAL_GPIO_Init(rc->port, rc->pin, &rail_out);
-		HAL_GPIO_WritePin(rc->port, rc->pin, g_found_rail_state);
-		OS_MSleep(80);
-		for (phase = 0; phase < 2; ++phase) {
-			xf16cam_sensor_control(cfg, control_states[phase]);
-			if (xf16cam_sccb_init(bus) != HAL_OK)
-				return HAL_ERROR;
-			for (index = 0; index < sizeof(g_sensors) / sizeof(g_sensors[0]); ++index) {
-				if (xf16cam_sensor_probe(bus, &g_sensors[index], &chip_id)) {
-					HAL_Status status;
-					g_selected = &g_sensors[index];
-					g_output_width = g_selected->output_width;
-					g_output_height = g_selected->output_height;
-					HAL_I2C_DeInit(bus);
-					status = xf16cam_sensor_load_table(cfg);
-					if (status != HAL_OK)
-						g_selected = NULL;
-					return status;
-				}
-			}
-			HAL_I2C_DeInit(bus);
-		}
-		return HAL_ERROR;
-	}
+	for (phase = 0; phase < sizeof(control_states) / sizeof(control_states[0]); ++phase) {
+		xf16cam_sensor_control(cfg, control_states[phase]);
+		if (xf16cam_sccb_init(bus) != HAL_OK)
+			return HAL_ERROR;
+		for (index = 0; index < sizeof(g_sensors) / sizeof(g_sensors[0]); ++index) {
+			if (xf16cam_sensor_probe(bus, &g_sensors[index], &chip_id)) {
+				HAL_Status status;
 
-	for (rstate = 0; rstate < 2; ++rstate) {
-		for (ridx = 0; ridx < sizeof(g_rail_candidates) / sizeof(g_rail_candidates[0]); ++ridx) {
-			const XF16CamRailCandidate *rc = &g_rail_candidates[ridx];
-
-			HAL_GPIO_Init(rc->port, rc->pin, &rail_out);
-			HAL_GPIO_WritePin(rc->port, rc->pin, rail_states[rstate]);
-			OS_MSleep(80);
-			printf("xf16cam rail test: %s=%s\n", rc->name,
-			       rail_states[rstate] == GPIO_PIN_HIGH ? "HIGH" : "LOW");
-
-			for (phase = 0; phase < 2; ++phase) {
-				xf16cam_sensor_control(cfg, control_states[phase]);
-				if (xf16cam_sccb_init(bus) != HAL_OK)
-					return HAL_ERROR;
-				if (xf16cam_sensor_probe(bus, &g_sensors[1], &chip_id)) {
-					HAL_Status status;
-
-					g_found_rail_idx = (int)ridx;
-					g_found_rail_state = rail_states[rstate];
-					g_selected = &g_sensors[1];
-					g_output_width = g_selected->output_width;
-					g_output_height = g_selected->output_height;
-					HAL_I2C_DeInit(bus);
-					printf("xf16cam RAIL FOUND: %s=%s (PA14=%s, id=0x%02x)\n",
-					       rc->name,
-					       rail_states[rstate] == GPIO_PIN_HIGH ? "HIGH" : "LOW",
-					       control_states[phase] == GPIO_PIN_HIGH ? "HIGH" : "LOW",
-					       chip_id);
-					status = xf16cam_sensor_load_table(cfg);
-					if (status != HAL_OK)
-						g_selected = NULL;
-					return status;
-				}
+				g_selected = &g_sensors[index];
+				g_output_width = g_selected->output_width;
+				g_output_height = g_selected->output_height;
 				HAL_I2C_DeInit(bus);
+				printf("xf16cam camera: %s detected (id=0x%02x)\n",
+				       g_selected->name, chip_id);
+				status = xf16cam_sensor_load_table(cfg);
+				if (status != HAL_OK)
+					g_selected = NULL;
+				return status;
 			}
-			HAL_GPIO_DeInit(rc->port, rc->pin);
 		}
+		HAL_I2C_DeInit(bus);
 	}
 
 	printf("xf16cam camera: no supported sensor (last id=0x%02x)\n", chip_id);
