@@ -59,6 +59,7 @@ _Static_assert(sizeof(g_http_workspace.scan_results) <=
 	       "HTTP scan results exceed the shared workspace");
 #define g_request      g_http_workspace.request
 #define g_scan_results g_http_workspace.scan_results
+static int g_lamp_on;
 static uint32_t g_flash_jedec;
 static uint32_t g_flash_size;
 
@@ -348,7 +349,13 @@ static void xf16cam_http_page(int fd)
 	                  "<form method=post action=/api/media>"
 	                  "<button name=mode value=web onclick='videoStop(1)'>Browser video</button> "
 	                  "<button name=mode value=rtsp onclick='videoStop(1)'>RTSP</button></form>"
-	                  "<small>Changing mode reboots.</small></section>"
+	                  "<small>Changing mode reboots.</small>");
+	length = snprintf(dynamic, sizeof(dynamic),
+	                  "<div><button type=button id=lampBtn class='%s' onclick=toggleLamp()>Lampada: %s</button></div></section>",
+	                  g_lamp_on ? "primary" : "", g_lamp_on ? "ON" : "OFF");
+	if (length > 0 && (size_t)length < sizeof(dynamic))
+		xf16cam_http_send_all(fd, dynamic, (size_t)length);
+	XF16CAM_HTTP_SEND_LITERAL(fd,
 	                  "<nav class=tabs><button type=button data-tab=live onclick=tab('live')>Live</button>"
 	                  "<button type=button data-tab=network onclick=tab('network')>Network</button>"
 	                  "<button type=button data-tab=storage onclick=tab('storage')>Storage</button>"
@@ -503,6 +510,10 @@ static void xf16cam_http_page(int fd)
 	                  "let a=await(await fetch('/api/audio')).json(),m=$('#mic');if(m)m.textContent=a.peak}catch(e){}setTimeout(meter,2000)}"
 	                  "let v=$('#video');if(v){v.onerror=videoRetry;videoStart()}"
 	                  "D.addEventListener('visibilitychange',()=>D.hidden?videoStop():videoStart());"
+	                  "async function toggleLamp(){let b=$('#lampBtn'),on=!b.classList.contains('primary');"
+	                  "b.disabled=true;try{let r=await fetch('/api/lamp/'+(on?'on':'off'),{method:'POST'});"
+	                  "if(r.ok){let d=await r.json();b.classList.toggle('primary',!!d.lamp);"
+	                  "b.textContent='Lampada: '+(d.lamp?'ON':'OFF')}}catch(e){}finally{b.disabled=false}}"
 	                  "tab('live');meter()</script></main></body></html>");
 }
 
@@ -858,6 +869,22 @@ static int xf16cam_http_handle(int fd)
 		xf16cam_http_audio_json(fd);
 	} else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/power") == 0) {
 		xf16cam_http_power_json(fd);
+		} else if ((strcmp(method, "POST") == 0 || strcmp(method, "GET") == 0) &&
+	           (strcmp(path, "/api/lamp/on") == 0 || strcmp(path, "/api/lamp/off") == 0 ||
+	            strcmp(path, "/api/lamp") == 0)) {
+		char body_json[32];
+		int len;
+		if (strcmp(path, "/api/lamp/on") == 0) {
+			g_lamp_on = 1;
+			printf("xf16cam lamp: ON\n");
+		} else if (strcmp(path, "/api/lamp/off") == 0) {
+			g_lamp_on = 0;
+			printf("xf16cam lamp: OFF\n");
+		}
+		len = snprintf(body_json, sizeof(body_json), "{\"lamp\":%s}",
+		               g_lamp_on ? "true" : "false");
+		xf16cam_http_begin_length(fd, "200 OK", "application/json", (size_t)len);
+		xf16cam_http_send_all(fd, body_json, (size_t)len);
 	} else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/wifi") == 0) {
 		int invalid = xf16cam_form_value(body, "ssid", ssid, sizeof(ssid)) != 0 ||
 		              xf16cam_form_value(body, "password", psk, sizeof(psk)) != 0;
