@@ -876,9 +876,11 @@ static int xf16cam_http_handle(int fd)
 		int len;
 		if (strcmp(path, "/api/lamp/on") == 0) {
 			g_lamp_on = 1;
+			xf16cam_board_set_lamp(1);
 			printf("xf16cam lamp: ON\n");
 		} else if (strcmp(path, "/api/lamp/off") == 0) {
 			g_lamp_on = 0;
+			xf16cam_board_set_lamp(0);
 			printf("xf16cam lamp: OFF\n");
 		}
 		len = snprintf(body_json, sizeof(body_json), "{\"lamp\":%s}",
