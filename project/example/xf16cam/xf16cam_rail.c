@@ -8,11 +8,9 @@
 
 #include "xf16cam_rail.h"
 
-#define XF16CAM_CAMERA_CTRL_PORT    GPIO_PORT_A
-#define XF16CAM_CAMERA_CTRL_PIN     GPIO_PIN_14
-#define XF16CAM_MEDIA_RAIL_PORT     GPIO_PORT_A
-#define XF16CAM_MEDIA_RAIL_PIN      GPIO_PIN_21
-#define XF16CAM_MEDIA_RAIL_PULSE_MS (100U)
+#define XF16CAM_MEDIA_RAIL_PORT      GPIO_PORT_A
+#define XF16CAM_MEDIA_RAIL_PIN       GPIO_PIN_21
+#define XF16CAM_MEDIA_RAIL_PULSE_MS  (100U)
 #define XF16CAM_MEDIA_RAIL_SETTLE_MS (100U)
 
 static OS_Mutex_t g_rail_lock;
@@ -42,15 +40,9 @@ int xf16cam_rail_acquire(void)
 	    OS_MutexLock(&g_rail_lock, OS_WAIT_FOREVER) != OS_OK)
 		return -1;
 	if (g_rail_users == 0) {
-		/* PA23 supplies both the sensor and SD socket. Keep the sensor in
-		 * power-down when a storage-only operation raises the shared rail. */
 		HAL_PRCM_SelectEXTLDOVolt(PRCM_EXT_LDO_3V3);
 		HAL_PRCM_SetEXTLDOMode(PRCM_EXTLDO_ALWAYS_ON);
 		HAL_PRCM_SetTOPLDOVoltage(PRCM_TOPLDO_VOLT_2V8);
-		HAL_GPIO_Init(XF16CAM_CAMERA_CTRL_PORT, XF16CAM_CAMERA_CTRL_PIN,
-		              &output);
-		HAL_GPIO_WritePin(XF16CAM_CAMERA_CTRL_PORT, XF16CAM_CAMERA_CTRL_PIN,
-		                  GPIO_PIN_HIGH);
 		HAL_GPIO_Init(XF16CAM_MEDIA_RAIL_PORT, XF16CAM_MEDIA_RAIL_PIN, &output);
 		HAL_GPIO_WritePin(XF16CAM_MEDIA_RAIL_PORT, XF16CAM_MEDIA_RAIL_PIN,
 		                  GPIO_PIN_LOW);
@@ -58,7 +50,7 @@ int xf16cam_rail_acquire(void)
 		HAL_GPIO_WritePin(XF16CAM_MEDIA_RAIL_PORT, XF16CAM_MEDIA_RAIL_PIN,
 		                  GPIO_PIN_HIGH);
 		OS_MSleep(XF16CAM_MEDIA_RAIL_SETTLE_MS);
-		printf("xf16cam media rail: PA23 on\n");
+		printf("xf16cam media rail: PA21 on\n");
 	}
 	++g_rail_users;
 	OS_MutexUnlock(&g_rail_lock);
@@ -76,7 +68,7 @@ void xf16cam_rail_release(void)
 	if (g_rail_users == 0) {
 		HAL_GPIO_WritePin(XF16CAM_MEDIA_RAIL_PORT, XF16CAM_MEDIA_RAIL_PIN,
 		                  GPIO_PIN_LOW);
-		printf("xf16cam media rail: PA23 off\n");
+		printf("xf16cam media rail: PA21 off\n");
 	}
 	OS_MutexUnlock(&g_rail_lock);
 }
