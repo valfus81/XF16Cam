@@ -11,6 +11,8 @@
 
 #define XF16CAM_LED_PORT             GPIO_PORT_B
 #define XF16CAM_LED_PIN              GPIO_PIN_3
+#define XF16CAM_LAMP_PORT            GPIO_PORT_A
+#define XF16CAM_LAMP_PIN             GPIO_PIN_12
 #define XF16CAM_MODE_BUTTON_PORT     GPIO_PORT_A
 #define XF16CAM_MODE_BUTTON_PIN      GPIO_PIN_14
 #define XF16CAM_RESET_BUTTON_PORT    GPIO_PORT_A
@@ -23,6 +25,12 @@
 static OS_Thread_t g_board_thread;
 static volatile int g_board_ready;
 static volatile int g_board_sleeping;
+
+void xf16cam_board_set_lamp(int on)
+{
+	HAL_GPIO_WritePin(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN,
+	                  on ? GPIO_PIN_HIGH : GPIO_PIN_LOW);
+}
 
 int xf16cam_board_mode_button_pressed(void)
 {
@@ -144,7 +152,9 @@ int xf16cam_board_init(void)
 	HAL_GPIO_Init(XF16CAM_RESET_BUTTON_PORT, XF16CAM_RESET_BUTTON_PIN, &reset_input);
 	HAL_GPIO_Init(XF16CAM_LED_PORT, XF16CAM_LED_PIN, &output);
 	HAL_GPIO_WritePin(XF16CAM_LED_PORT, XF16CAM_LED_PIN, GPIO_PIN_LOW);
-	printf("xf16cam board: PA14 mode=%s PA22 reset=%s PB03 status LED\n",
+	HAL_GPIO_Init(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN, &output);
+	HAL_GPIO_WritePin(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN, GPIO_PIN_LOW);
+	printf("xf16cam board: PA14 mode=%s PA22 reset=%s PB03 status LED PA12 lamp\n",
 	       xf16cam_board_mode_button_pressed() ? "pressed" : "released",
 	       xf16cam_board_reset_button_pressed() ? "pressed" : "released");
 
@@ -166,6 +176,7 @@ void xf16cam_board_prepare_sleep(void)
 	g_board_sleeping = 1;
 	g_board_ready = 0;
 	HAL_GPIO_WritePin(XF16CAM_LED_PORT, XF16CAM_LED_PIN, GPIO_PIN_LOW);
+	HAL_GPIO_WritePin(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN, GPIO_PIN_LOW);
 }
 
 __xip_text
