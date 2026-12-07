@@ -329,6 +329,8 @@ __xip_text
 static void xf16cam_sensor_control(const SENSOR_ConfigParam *cfg, GPIO_PinState state)
 {
 	GPIO_InitParam param;
+	if (cfg->pwcfg.Pwdn_Port >= GPIO_PORT_NUM)
+		return;
 
 	param.driving = GPIO_DRIVING_LEVEL_1;
 	param.mode = GPIOx_Pn_F1_OUTPUT;
@@ -355,6 +357,8 @@ static HAL_Status xf16cam_sccb_init(I2C_ID bus)
 __xip_text
 static void xf16cam_sensor_power_cycle(const SENSOR_ConfigParam *cfg)
 {
+	if (cfg->pwcfg.Pwdn_Port >= GPIO_PORT_NUM)
+		return;
 	HAL_GPIO_WritePin(cfg->pwcfg.Pwdn_Port, cfg->pwcfg.Pwdn_Pin, GPIO_PIN_LOW);
 	OS_MSleep(10);
 	HAL_GPIO_WritePin(cfg->pwcfg.Pwdn_Port, cfg->pwcfg.Pwdn_Pin, GPIO_PIN_HIGH);
@@ -551,10 +555,12 @@ __xip_text
 void xf16cam_sensor_deinit(SENSOR_ConfigParam *cfg)
 {
 	if (cfg) {
-		HAL_GPIO_WritePin(cfg->pwcfg.Pwdn_Port, cfg->pwcfg.Pwdn_Pin,
-		                  GPIO_PIN_HIGH);
-		OS_MSleep(3);
-		HAL_GPIO_DeInit(cfg->pwcfg.Pwdn_Port, cfg->pwcfg.Pwdn_Pin);
+		if (cfg->pwcfg.Pwdn_Port < GPIO_PORT_NUM) {
+			HAL_GPIO_WritePin(cfg->pwcfg.Pwdn_Port, cfg->pwcfg.Pwdn_Pin,
+			                  GPIO_PIN_HIGH);
+			OS_MSleep(3);
+			HAL_GPIO_DeInit(cfg->pwcfg.Pwdn_Port, cfg->pwcfg.Pwdn_Pin);
+		}
 		HAL_I2C_DeInit((I2C_ID)cfg->i2c_id);
 	}
 	/* Keep the last detected identity while the rail is idle so management can
