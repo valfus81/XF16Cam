@@ -54,8 +54,8 @@ _Static_assert(JPEG_SRAM_SIZE >= JPEG_BUFFER_COUNT *
 	       "JPEG arena cannot hold aligned buffers");
 
 #define XF16_SENSOR_I2C_ID       I2C0_ID
-#define XF16_CTRL_PORT           GPIO_PORT_A
-#define XF16_CTRL_PIN            GPIO_PIN_14
+#define XF16_CTRL_PORT           GPIO_PORT_NUM
+#define XF16_CTRL_PIN            GPIO_PIN_0
 #define XF16_SAME_PIN_PWR(_port, _pin) \
 	{ \
 		.Reset_Port = (_port), \
@@ -116,14 +116,7 @@ static void xf16_release_camera_wakeup_hold(void)
 __xip_text
 static void xf16_camera_ctrl_prehold_low(void)
 {
-	GPIO_InitParam param;
-
-	param.driving = GPIO_DRIVING_LEVEL_1;
-	param.mode = GPIOx_Pn_F1_OUTPUT;
-	param.pull = GPIO_PULL_NONE;
-	HAL_GPIO_Init(XF16_CTRL_PORT, XF16_CTRL_PIN, &param);
-	HAL_GPIO_WritePin(XF16_CTRL_PORT, XF16_CTRL_PIN, GPIO_PIN_LOW);
-	OS_MSleep(20);
+	
 }
 
 __xip_text
