@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #define XF16CAM_AUDIO_SAMPLES_PER_PACKET (160)
+#define XF16CAM_AUDIO_UDP_PORT           (8555)
 
 typedef struct {
 	uint32_t packets;
@@ -19,6 +20,7 @@ int xf16cam_audio_acquire(void);
 void xf16cam_audio_release(void);
 int xf16cam_audio_http_start(int fd);
 int xf16cam_audio_update_ready(void);
+void xf16cam_audio_beep(void);
 const XF16CamAudioInfo *xf16cam_audio_info(void);
 uint32_t xf16cam_audio_cursor(void);
 int xf16cam_audio_read(uint32_t *cursor, uint8_t *pcmu, uint32_t *timestamp);
