@@ -66,7 +66,7 @@ jobs:
             --require-xip xf16cam_http_start
 
       - name: Check 1 MiB flash budget
-      continue-on-error: true
+        continue-on-error: true
         shell: bash
         run: |
           mkdir -p dist
