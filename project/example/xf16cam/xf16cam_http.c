@@ -351,8 +351,9 @@ static void xf16cam_http_page(int fd)
 	                  "<button name=mode value=rtsp onclick='videoStop(1)'>RTSP</button></form>"
 	                  "<small>Changing mode reboots.</small>");
 	length = snprintf(dynamic, sizeof(dynamic),
-	                  "<div><button type=button id=lampBtn class='%s' onclick=toggleLamp()>Lampada: %s</button></div></section>",
-	                  g_lamp_on ? "primary" : "", g_lamp_on ? "ON" : "OFF");
+                   "<div><button type=button id=lampBtn class='%s' onclick=toggleLamp()>Lampada: %s</button> "
+                   "<button type=button onclick=testBeep()>Test Audio (Beep)</button></div></section>",
+                   g_lamp_on ? "primary" : "", g_lamp_on ? "ON" : "OFF");
 	if (length > 0 && (size_t)length < sizeof(dynamic))
 		xf16cam_http_send_all(fd, dynamic, (size_t)length);
 	XF16CAM_HTTP_SEND_LITERAL(fd,
@@ -514,6 +515,7 @@ static void xf16cam_http_page(int fd)
 	                  "b.disabled=true;try{let r=await fetch('/api/lamp/'+(on?'on':'off'),{method:'POST'});"
 	                  "if(r.ok){let d=await r.json();b.classList.toggle('primary',!!d.lamp);"
 	                  "b.textContent='Lampada: '+(d.lamp?'ON':'OFF')}}catch(e){}finally{b.disabled=false}}"
+					  "function testBeep(){fetch('/api/audio/beep',{method:'POST'})}"
 	                  "tab('live');meter()</script></main></body></html>");
 }
 
@@ -869,7 +871,7 @@ static int xf16cam_http_handle(int fd)
 		xf16cam_http_audio_json(fd);
 	} else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/power") == 0) {
 		xf16cam_http_power_json(fd);
-		} else if ((strcmp(method, "POST") == 0 || strcmp(method, "GET") == 0) &&
+	} else if ((strcmp(method, "POST") == 0 || strcmp(method, "GET") == 0) &&
 	           (strcmp(path, "/api/lamp/on") == 0 || strcmp(path, "/api/lamp/off") == 0 ||
 	            strcmp(path, "/api/lamp") == 0)) {
 		char body_json[32];
@@ -887,6 +889,12 @@ static int xf16cam_http_handle(int fd)
 		               g_lamp_on ? "true" : "false");
 		xf16cam_http_begin_length(fd, "200 OK", "application/json", (size_t)len);
 		xf16cam_http_send_all(fd, body_json, (size_t)len);
+	} else if ((strcmp(method, "POST") == 0 || strcmp(method, "GET") == 0) &&
+	           strcmp(path, "/api/audio/beep") == 0) {
+		static const char beep_ok[] = "{\"beep\":true}";
+		xf16cam_audio_beep();
+		xf16cam_http_begin_length(fd, "200 OK", "application/json", sizeof(beep_ok) - 1);
+		xf16cam_http_send_all(fd, beep_ok, sizeof(beep_ok) - 1);
 	} else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/wifi") == 0) {
 		int invalid = xf16cam_form_value(body, "ssid", ssid, sizeof(ssid)) != 0 ||
 		              xf16cam_form_value(body, "password", psk, sizeof(psk)) != 0;
