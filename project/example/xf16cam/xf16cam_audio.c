@@ -12,12 +12,15 @@
 #include "xf16cam_config.h"
 #include "xf16cam_media.h"
 
-#define XF16CAM_AUDIO_RATE          (8000)
-#define XF16CAM_AUDIO_RING_PACKETS  (8)
-#define XF16CAM_AUDIO_STACK_SIZE    (1536)
-#define XF16CAM_AUDIO_HTTP_STACK    (1536)
-#define XF16CAM_AUDIO_MIC_LEVEL     (VOLUME_LEVEL3)
+#define XF16CAM_AUDIO_RATE           (8000)
+#define XF16CAM_AUDIO_RING_PACKETS   (8)
+#define XF16CAM_AUDIO_STACK_SIZE     (1536)
+#define XF16CAM_AUDIO_OUT_STACK_SIZE (2048)
+#define XF16CAM_AUDIO_HTTP_STACK     (1536)
+#define XF16CAM_AUDIO_MIC_LEVEL      (VOLUME_LEVEL3)
+#define XF16CAM_AUDIO_SPK_LEVEL      (VOLUME_LEVEL25)
 #define XF16CAM_AUDIO_WARMUP_PACKETS (105)
+#define XF16CAM_AUDIO_OUT_IDLE_MS    (400U)
 
 typedef struct {
 	uint8_t pcmu[XF16CAM_AUDIO_SAMPLES_PER_PACKET];
@@ -26,6 +29,7 @@ typedef struct {
 } XF16CamAudioPacket;
 
 static OS_Thread_t g_audio_thread;
+static OS_Thread_t g_audio_out_thread;
 static OS_Thread_t g_audio_http_thread;
 static OS_Mutex_t g_audio_lock;
 static int g_audio_lock_ready;
@@ -35,6 +39,8 @@ static XF16CamAudioInfo g_audio_info;
 static volatile uint32_t g_audio_users;
 static volatile int g_audio_http_active;
 static volatile int g_audio_update_quiesced = 1;
+static volatile int g_audio_out_quiesced = 1;
+static volatile int g_audio_out_beep;
 
 static int xf16cam_audio_send_all(int fd, const void *data, uint32_t length)
 {
@@ -72,6 +78,17 @@ static uint8_t xf16cam_mulaw(int16_t sample)
 		;
 	encoded = (uint8_t)((segment << 4) | ((value >> (segment + 3)) & 0x0f));
 	return encoded ^ mask;
+}
+
+/* ITU-T G.711 mu-law decoder. */
+static int16_t xf16cam_ulaw_decode(uint8_t u)
+{
+	int t;
+
+	u = (uint8_t)~u;
+	t = ((u & 0x0f) << 3) + 0x84;
+	t <<= (u & 0x70) >> 4;
+	return (int16_t)((u & 0x80) ? (0x84 - t) : (t - 0x84));
 }
 
 static void xf16cam_audio_task(void *arg)
@@ -139,13 +156,10 @@ static void xf16cam_audio_task(void *arg)
 		}
 		if (snd_pcm_read(AUDIO_SND_CARD_DEFAULT, pcm, sizeof(pcm)) != sizeof(pcm)) {
 			g_audio_info.read_errors++;
-			/* Avoid monopolising the CPU if the input device fails immediately. */
 			OS_MSleep(20);
 			continue;
 		}
 		if (warmup_packets > 0) {
-			/* Preserve the 8 kHz media clock while suppressing the analogue
-			 * startup transient. PCMU 0xff is zero-level silence. */
 			memset(slot->pcmu, 0xff, sizeof(slot->pcmu));
 			if (--warmup_packets == 0)
 				printf("xf16cam audio: AMIC settled, live PCMU/8000 audio\n");
@@ -168,6 +182,131 @@ static void xf16cam_audio_task(void *arg)
 	}
 }
 
+static void xf16cam_audio_out_task(void *arg)
+{
+	static const int16_t beep_cycle[8] = {
+		0, 8485, 12000, 8485, 0, -8485, -12000, -8485
+	};
+	struct pcm_config config;
+	struct sockaddr_in addr;
+	uint8_t rx_buf[640];
+	int16_t pcm_out[XF16CAM_AUDIO_SAMPLES_PER_PACKET];
+	int sock;
+	int opened = 0;
+	int timeout_ms = 100;
+	uint32_t last_rx_ms = 0;
+	(void)arg;
+
+	memset(&config, 0, sizeof(config));
+	config.channels = 1;
+	config.format = PCM_FORMAT_S16_LE;
+	config.period_count = 4;
+	config.period_size = XF16CAM_AUDIO_SAMPLES_PER_PACKET;
+	config.rate = XF16CAM_AUDIO_RATE;
+
+	sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (sock < 0) {
+		printf("xf16cam audio out: UDP socket failed\n");
+		g_audio_out_quiesced = 1;
+		OS_ThreadDelete(&g_audio_out_thread);
+		return;
+	}
+	setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout_ms, sizeof(timeout_ms));
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(XF16CAM_AUDIO_UDP_PORT);
+	addr.sin_addr.s_addr = INADDR_ANY;
+	if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+		printf("xf16cam audio out: UDP bind failed\n");
+		closesocket(sock);
+		g_audio_out_quiesced = 1;
+		OS_ThreadDelete(&g_audio_out_thread);
+		return;
+	}
+	printf("xf16cam audio out: LOUTP ready on UDP port %u (PCMU/8000)\n",
+	       (unsigned int)XF16CAM_AUDIO_UDP_PORT);
+
+	while (1) {
+		int received;
+
+		if (xf16cam_update_active()) {
+			if (opened) {
+				snd_pcm_close(AUDIO_SND_CARD_DEFAULT, PCM_OUT);
+				opened = 0;
+			}
+			g_audio_out_quiesced = 1;
+			while (xf16cam_update_active())
+				OS_MSleep(20);
+			continue;
+		}
+
+		if (g_audio_out_beep) {
+			int p;
+			int i;
+			g_audio_out_beep = 0;
+			if (!opened) {
+				g_audio_out_quiesced = 0;
+				audio_manager_handler(AUDIO_SND_CARD_DEFAULT,
+				                      AUDIO_MANAGER_SET_VOLUME_LEVEL,
+				                      AUDIO_OUT_DEV_SPK, XF16CAM_AUDIO_SPK_LEVEL);
+				if (snd_pcm_open(AUDIO_SND_CARD_DEFAULT, PCM_OUT, &config) == 0) {
+					opened = 1;
+				} else {
+					printf("xf16cam audio out: DAC open failed\n");
+					g_audio_out_quiesced = 1;
+				}
+			}
+			if (opened) {
+				for (i = 0; i < XF16CAM_AUDIO_SAMPLES_PER_PACKET; ++i)
+					pcm_out[i] = beep_cycle[i & 7];
+				for (p = 0; p < 25 && !xf16cam_update_active(); ++p)
+					snd_pcm_write(AUDIO_SND_CARD_DEFAULT, pcm_out, sizeof(pcm_out));
+				last_rx_ms = OS_TicksToMSecs(OS_GetTicks());
+			}
+		}
+
+		received = recvfrom(sock, rx_buf, sizeof(rx_buf), 0, NULL, NULL);
+		if (received > 0) {
+			int offset = 0;
+			if (!opened) {
+				g_audio_out_quiesced = 0;
+				audio_manager_handler(AUDIO_SND_CARD_DEFAULT,
+				                      AUDIO_MANAGER_SET_VOLUME_LEVEL,
+				                      AUDIO_OUT_DEV_SPK, XF16CAM_AUDIO_SPK_LEVEL);
+				if (snd_pcm_open(AUDIO_SND_CARD_DEFAULT, PCM_OUT, &config) == 0) {
+					opened = 1;
+				} else {
+					printf("xf16cam audio out: DAC open failed\n");
+					g_audio_out_quiesced = 1;
+					continue;
+				}
+			}
+			while (offset < received && !xf16cam_update_active()) {
+				int chunk = received - offset;
+				int i;
+				if (chunk > XF16CAM_AUDIO_SAMPLES_PER_PACKET)
+					chunk = XF16CAM_AUDIO_SAMPLES_PER_PACKET;
+				for (i = 0; i < chunk; ++i)
+					pcm_out[i] = xf16cam_ulaw_decode(rx_buf[offset + i]);
+				snd_pcm_write(AUDIO_SND_CARD_DEFAULT, pcm_out,
+				              (uint32_t)(chunk * (int)sizeof(int16_t)));
+				offset += chunk;
+			}
+			last_rx_ms = OS_TicksToMSecs(OS_GetTicks());
+		} else if (opened &&
+		           OS_TicksToMSecs(OS_GetTicks()) - last_rx_ms >= XF16CAM_AUDIO_OUT_IDLE_MS) {
+			snd_pcm_close(AUDIO_SND_CARD_DEFAULT, PCM_OUT);
+			opened = 0;
+			g_audio_out_quiesced = 1;
+		}
+	}
+}
+
+void xf16cam_audio_beep(void)
+{
+	g_audio_out_beep = 1;
+}
+
 int xf16cam_audio_start(void)
 {
 	memset(&g_audio_info, 0, sizeof(g_audio_info));
@@ -175,6 +314,8 @@ int xf16cam_audio_start(void)
 	g_audio_packets = 0;
 	g_audio_users = 0;
 	g_audio_update_quiesced = 1;
+	g_audio_out_quiesced = 1;
+	g_audio_out_beep = 0;
 	if (OS_MutexCreate(&g_audio_lock) != OS_OK)
 		return -1;
 	g_audio_lock_ready = 1;
@@ -183,6 +324,10 @@ int xf16cam_audio_start(void)
 		OS_MutexDelete(&g_audio_lock);
 		g_audio_lock_ready = 0;
 		return -1;
+	}
+	if (OS_ThreadCreate(&g_audio_out_thread, "xf16cam-audio-out", xf16cam_audio_out_task,
+	                    NULL, OS_THREAD_PRIO_APP, XF16CAM_AUDIO_OUT_STACK_SIZE) != OS_OK) {
+		printf("xf16cam audio out: thread create failed\n");
 	}
 	return 0;
 }
@@ -265,7 +410,7 @@ int xf16cam_audio_http_start(int fd)
 
 int xf16cam_audio_update_ready(void)
 {
-	return g_audio_update_quiesced && !g_audio_http_active;
+	return g_audio_update_quiesced && g_audio_out_quiesced && !g_audio_http_active;
 }
 
 const XF16CamAudioInfo *xf16cam_audio_info(void)
