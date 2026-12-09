@@ -11,6 +11,7 @@
 #include "mbedtls/error.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
+#include "mbedtls/debug.h"
 
 #include "xf16cam_board.h"
 #include "xf16cam_config.h"
@@ -73,7 +74,13 @@ static void xf16cam_board_reboot(void)
 	HAL_PRCM_SetCPUABootFlag(PRCM_CPUA_BOOT_FROM_COLD_RESET);
 	HAL_WDG_Reboot();
 }
-
+__xip_text
+static void xf16cam_mbedtls_dbg(void *ctx, int level, const char *file, int line, const char *str)
+{
+	(void)ctx;
+	(void)level;
+	printf("tls[%s:%d]: %s", file, line, str);
+}
 __xip_text
 static void xf16cam_ntfy_send(void)
 {
@@ -123,6 +130,8 @@ static void xf16cam_ntfy_send(void)
 	mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
 	mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
 	mbedtls_ssl_conf_read_timeout(&conf, 5000);
+	mbedtls_debug_set_threshold(2);
+	mbedtls_ssl_conf_dbg(&conf, xf16cam_mbedtls_dbg, NULL);
 
 	ret = mbedtls_ssl_setup(&ssl, &conf);
 	if (ret != 0) {
