@@ -130,8 +130,14 @@ static void xf16cam_ntfy_send(void)
 	mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
 	mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
 	mbedtls_ssl_conf_read_timeout(&conf, 5000);
-	mbedtls_debug_set_threshold(2);
+	mbedtls_debug_set_threshold(0);
 	mbedtls_ssl_conf_dbg(&conf, xf16cam_mbedtls_dbg, NULL);
+	static const mbedtls_ecp_group_id curves[] = {
+		MBEDTLS_ECP_DP_SECP256R1,
+		MBEDTLS_ECP_DP_SECP384R1,
+		MBEDTLS_ECP_DP_NONE
+	};
+	mbedtls_ssl_conf_curves(&conf, curves);
 
 	ret = mbedtls_ssl_setup(&ssl, &conf);
 	if (ret != 0) {
