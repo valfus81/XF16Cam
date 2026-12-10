@@ -43,11 +43,18 @@ static OS_Thread_t g_notify_thread;
 static volatile int g_board_ready;
 static volatile int g_board_sleeping;
 static volatile int g_notify_pending;
-
+static volatile unsigned int g_lamp_pulse_ms;
 void xf16cam_board_set_lamp(int on)
 {
+	g_lamp_pulse_ms = 0;
 	HAL_GPIO_WritePin(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN,
 	                  on ? GPIO_PIN_HIGH : GPIO_PIN_LOW);
+}
+
+void xf16cam_board_pulse_lamp(void)
+{
+	g_lamp_pulse_ms = 1000;
+	HAL_GPIO_WritePin(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN, GPIO_PIN_HIGH);
 }
 
 int xf16cam_board_mode_button_pressed(void)
@@ -266,6 +273,14 @@ static void xf16cam_board_task(void *arg)
 		if (cooldown_ms > 0) {
 			cooldown_ms = cooldown_ms >= XF16CAM_BUTTON_POLL_MS ?
 			              cooldown_ms - XF16CAM_BUTTON_POLL_MS : 0;
+		}
+		if (g_lamp_pulse_ms > 0) {
+			if (g_lamp_pulse_ms <= XF16CAM_BUTTON_POLL_MS) {
+				g_lamp_pulse_ms = 0;
+				HAL_GPIO_WritePin(XF16CAM_LAMP_PORT, XF16CAM_LAMP_PIN, GPIO_PIN_LOW);
+			} else {
+				g_lamp_pulse_ms -= XF16CAM_BUTTON_POLL_MS;
+			}
 		}
 
 		if (mode_pressed) {
