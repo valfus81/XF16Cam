@@ -895,6 +895,14 @@ static int xf16cam_http_handle(int fd)
 		xf16cam_audio_beep();
 		xf16cam_http_begin_length(fd, "200 OK", "application/json", sizeof(beep_ok) - 1);
 		xf16cam_http_send_all(fd, beep_ok, sizeof(beep_ok) - 1);
+		} else if ((strcmp(method, "POST") == 0 || strcmp(method, "GET") == 0) &&
+	           strcmp(path, "/api/door") == 0) {
+		static const char door_ok[] = "{\"door\":true}";
+		g_lamp_on = 0;
+		xf16cam_board_pulse_lamp();
+		printf("xf16cam door: PULSE 1s\n");
+		xf16cam_http_begin_length(fd, "200 OK", "application/json", sizeof(door_ok) - 1);
+		xf16cam_http_send_all(fd, door_ok, sizeof(door_ok) - 1);
 	} else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/wifi") == 0) {
 		int invalid = xf16cam_form_value(body, "ssid", ssid, sizeof(ssid)) != 0 ||
 		              xf16cam_form_value(body, "password", psk, sizeof(psk)) != 0;
